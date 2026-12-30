@@ -96,14 +96,67 @@ impl Skeleton {
             xforms_header + 16,
             "transform header size",
         )?;
+        let inverse_bind_relative = read_u32_at(
+            &mut file,
+            file_size,
+            xforms_header + 24,
+            "inverse bind offset",
+        )?;
         let hierarchy_offset =
             read_u32_at(&mut file, file_size, xforms_header + 44, "hierarchy offset")?;
         let transforms_offset = xforms_offset
             .checked_add(u64::from(header_size))
             .ok_or_else(|| invalid("skeleton transforms", xforms_offset, "offset overflow"))?;
+        let inverse_bind_offset = xforms_offset
+            .checked_add(u64::from(inverse_bind_relative))
+            .ok_or_else(|| invalid("skeleton inverse bind", xforms_offset, "offset overflow"))?;
         let hierarchy_start = xforms_offset
             .checked_add(u64::from(hierarchy_offset))
             .ok_or_else(|| invalid("skeleton hierarchy", xforms_offset, "offset overflow"))?;
+        let inverse_bind_bytes = bone_count.checked_mul(48).ok_or_else(|| {
+            invalid(
+                "skeleton inverse bind",
+                inverse_bind_offset,
+                "size overflow",
+            )
+        })?;
+        ensure_range(
+            &mut file,
+            file_size,
+            inverse_bind_offset,
+            inverse_bind_bytes,
+        )?;
+        let inverse_bind_data = read_bytes_at(
+            &mut file,
+            file_size,
+            inverse_bind_offset,
+            inverse_bind_bytes,
+            "inverse bind table",
+        )?;
+        let mut raw_bind_worlds = Vec::with_capacity(bone_count);
+        for entry in inverse_bind_data.as_chunks::<48>().0 {
+            let matrix = [
+                read_vec4(entry, 0),
+                read_vec4(entry, 16),
+                read_vec4(entry, 32),
+                [0.0, 0.0, 0.0, 1.0],
+            ];
+            if !matrix.iter().flatten().all(|value| value.is_finite()) {
+                return Err(invalid(
+                    "skeleton inverse bind",
+                    inverse_bind_offset,
+                    "matrix contains a non-finite value",
+                ));
+            }
+            let world = inverse_affine(&matrix).ok_or_else(|| {
+                invalid(
+                    "skeleton inverse bind",
+                    inverse_bind_offset,
+                    "singular inverse bind matrix",
+                )
+            })?;
+            raw_bind_worlds.push(world);
+        }
         let hashes_size = read_u32_at(
             &mut file,
             file_size,
@@ -187,37 +240,62 @@ impl Skeleton {
         let mut translations = vec![[0.0_f32; 3]; bone_count];
         let mut rotations = vec![[0.0_f32, 0.0, 0.0, 1.0]; bone_count];
         let mut scales = vec![[1.0_f32; 3]; bone_count];
+        let mut table_transforms = vec![false; bone_count];
         for (transform, &bone) in parsed_transforms.iter().zip(&bone_map) {
             translations[bone] = transform.translation;
             rotations[bone] = transform.rotation;
             scales[bone] = transform.scale;
-        }
-        for bone in 0..bone_count {
-            if is_main[bone] {
-                continue;
-            }
-            let chain_id = chain_ids[bone];
-            if chain_id < 0 {
-                continue;
-            }
-            let Ok(position) = bone_map.binary_search(&(chain_id as usize)) else {
-                continue;
-            };
-            let Some(transform) = parsed_transforms.get(position) else {
-                continue;
-            };
-            translations[bone] = transform.translation;
-            rotations[bone] = transform.rotation;
-            scales[bone] = transform.scale;
+            table_transforms[bone] = true;
         }
 
+        // Helpers have no rows in the local transform table, so their bind
+        // pose is taken from the inverse bind table below. Following the
+        // Noesis layout, helpers that end in `helper`/`grp` and match a main
+        // bone by name are attached to that main bone so they follow it when
+        // posed; other helpers keep their raw parent and parentless helpers
+        // attach to a matched main bone or to the root.
         for bone in 0..bone_count {
-            if is_main[bone] || parents[bone] >= 0 {
+            if is_main[bone] {
+                if parents[bone] < 0 && bone != 0 {
+                    parents[bone] = matched_main_bone(&names[bone], &names, &bone_map)
+                        .map(|matched| matched as i32)
+                        .unwrap_or(0);
+                }
                 continue;
             }
-            parents[bone] = matched_main_bone(&names[bone], &names, &bone_map)
-                .map(|matched| matched as i32)
-                .unwrap_or(0);
+            let orphan = parents[bone] < 0;
+            if let Some(parent) = helper_reparent_target(&names[bone], &names, &is_main, orphan) {
+                parents[bone] = parent as i32;
+            } else if orphan {
+                parents[bone] = 0;
+            }
+        }
+
+        // Recover helper bind transforms as local transforms relative to their
+        // effective parent. Main bones keep the transform table locals (which
+        // agree with the inverse bind table); any bone without a table row is
+        // derived from the raw inverse bind bind-world matrices.
+        for bone in 0..bone_count {
+            if table_transforms[bone] {
+                continue;
+            }
+            let local = if parents[bone] < 0 {
+                raw_bind_worlds[bone]
+            } else {
+                let parent = parents[bone] as usize;
+                let parent_inverse = inverse_affine(&raw_bind_worlds[parent]).ok_or_else(|| {
+                    invalid(
+                        "skeleton inverse bind",
+                        inverse_bind_offset,
+                        "singular parent bind matrix",
+                    )
+                })?;
+                multiply(&parent_inverse, &raw_bind_worlds[bone])
+            };
+            let (translation, rotation, scale) = decompose_trs(&local);
+            translations[bone] = translation;
+            rotations[bone] = rotation;
+            scales[bone] = scale;
         }
 
         let world_matrices = compose_world_matrices(&parents, &translations, &rotations, &scales);
@@ -324,6 +402,48 @@ fn main_bone_map(parents: &[i32]) -> Result<Vec<usize>, PakError> {
 
 fn matched_main_bone(name: &str, names: &[String], bone_map: &[usize]) -> Option<usize> {
     direct_main_match(name, names, bone_map).or_else(|| prefix_main_match(name, names, bone_map))
+}
+
+fn helper_reparent_target(
+    name: &str,
+    names: &[String],
+    is_main: &[bool],
+    orphan: bool,
+) -> Option<usize> {
+    let end = name.rsplit('_').next().unwrap_or(name);
+    let has_helper_suffix = end == "helper" || end == "grp";
+    if !orphan && !has_helper_suffix {
+        return None;
+    }
+    let stripped = name.strip_suffix(&format!("_{end}")).unwrap_or("");
+    if stripped.is_empty() || stripped == name {
+        return None;
+    }
+    // Noesis reparents a helper to the first main bone whose name contains the
+    // helper name without its final suffix.
+    if let Some(bone) =
+        (0..names.len()).find(|&bone| is_main[bone] && names[bone].contains(stripped))
+    {
+        return Some(bone);
+    }
+    if end != "helper" {
+        return None;
+    }
+    // Weighted sub-joint helpers such as `l_ankle_inner_helper` or
+    // `l_wrist_upper_a_helper` only resolve by the main-bone name prefix.
+    let mut best: Option<(usize, usize)> = None;
+    for (bone, candidate) in names.iter().enumerate() {
+        if !is_main[bone]
+            || !stripped.starts_with(candidate.as_str())
+            || stripped.as_bytes().get(candidate.len()) != Some(&b'_')
+        {
+            continue;
+        }
+        if best.is_none_or(|(best_length, _)| candidate.len() > best_length) {
+            best = Some((candidate.len(), bone));
+        }
+    }
+    best.map(|(_, bone)| bone)
 }
 
 fn direct_main_match(name: &str, names: &[String], bone_map: &[usize]) -> Option<usize> {
@@ -905,6 +1025,136 @@ mod tests {
             .position(|name| name == "l_twist_04_mover_offset")
             .unwrap();
         assert_eq!(skeleton.helper_target(helper), Some(target));
+    }
+
+    #[test]
+    fn helpers_preserve_bind_pose_and_follow_matching_main_bones() {
+        let path = Path::new("/mnt/storage/tlou2-extraction/common/actor97/ellie-skel.pak");
+        if !path.exists() {
+            return;
+        }
+        let skeleton = Skeleton::parse_path(path).unwrap();
+        let index = |name: &str| {
+            skeleton
+                .names
+                .iter()
+                .position(|candidate| candidate == name)
+                .unwrap_or_else(|| panic!("missing bone {name}"))
+        };
+        let position = |name: &str| {
+            let world = skeleton.world_matrices[index(name)];
+            [world[0][3], world[1][3], world[2][3]]
+        };
+        let assert_near = |name: &str, expected: [f32; 3]| {
+            let actual = position(name);
+            let delta = (0..3)
+                .map(|axis| (actual[axis] - expected[axis]).abs())
+                .fold(0.0_f32, f32::max);
+            assert!(
+                delta < 2.0e-3,
+                "{name} bind position {actual:?} vs {expected:?}"
+            );
+        };
+
+        // Helper bind worlds are recovered from the raw inverse bind table
+        // instead of being collapsed onto identity or a wrong parent.
+        assert_near("l_knee_helper", [0.107, 0.481, 0.030]);
+        assert_near("l_ankle_helper", [0.1235, 0.080, -0.0094]);
+        assert_near("l_ankle_inner_helper", [0.123, 0.083, 0.041]);
+        assert_near("l_ankle_outer_helper", [0.123, 0.092, -0.047]);
+        assert_near("l_knee_inner_helper", [0.108, 0.445, -0.029]);
+        assert_near("l_wrist_helper", [0.4345, 0.9266, 0.1048]);
+        assert_near("l_wrist_upper_a_helper", [0.455, 0.932, 0.108]);
+        assert_near("l_wrist_lower_helper", [0.417, 0.906, 0.109]);
+        assert_near("l_elbow_inner_helper", [0.298, 1.119, 0.022]);
+        assert_near("l_indexa_helper", [0.4727, 0.8750, 0.1650]);
+        assert_near("l_thumba_inner_helper", [0.434, 0.897, 0.126]);
+
+        // Matching `helper` bones attach to the main joint they mirror.
+        assert_eq!(
+            skeleton.parents[index("l_knee_helper")],
+            index("l_knee") as i32
+        );
+        assert_eq!(
+            skeleton.parents[index("l_ankle_helper")],
+            index("l_ankle") as i32
+        );
+        assert_eq!(
+            skeleton.parents[index("l_ankle_inner_helper")],
+            index("l_ankle") as i32
+        );
+        assert_eq!(
+            skeleton.parents[index("l_ankle_outer_helper")],
+            index("l_ankle") as i32
+        );
+        assert_eq!(
+            skeleton.parents[index("l_knee_inner_helper")],
+            index("l_knee") as i32
+        );
+        assert_eq!(
+            skeleton.parents[index("l_wrist_upper_a_helper")],
+            index("l_wrist") as i32
+        );
+        assert_eq!(
+            skeleton.parents[index("l_wrist_lower_helper")],
+            index("l_wrist") as i32
+        );
+        assert_eq!(
+            skeleton.parents[index("l_elbow_inner_helper")],
+            index("l_elbow") as i32
+        );
+        assert_eq!(
+            skeleton.parents[index("l_indexa_helper")],
+            index("l_indexa") as i32
+        );
+        assert_eq!(
+            skeleton.parents[index("l_thumba_inner_helper")],
+            index("l_thumba") as i32
+        );
+        assert_eq!(skeleton.parents[index("root_helper")], 0);
+        assert_eq!(
+            skeleton.parents[index("pelvis_helper")],
+            index("pelvis") as i32
+        );
+
+        // Descendants without a matching main bone keep their raw helper
+        // parent, and non-`helper`/`grp` bones are not reparented.
+        assert_eq!(
+            skeleton.parents[index("l_twist_13")],
+            index("l_knee_helper") as i32
+        );
+        assert_eq!(
+            skeleton.parents[index("l_roll_06")],
+            index("l_knee_helper") as i32
+        );
+        assert_eq!(
+            skeleton.parents[index("l_roll_05")],
+            index("l_upper_leg_helper") as i32
+        );
+        assert_eq!(
+            skeleton.parents[index("l_twist_15_offset")],
+            index("l_twist_15") as i32
+        );
+
+        // Helper inverse bind matrices invert their composed bind worlds.
+        for bone in 0..skeleton.bone_count() {
+            let world = skeleton.world_matrices[bone];
+            let inverse = skeleton.inverse_bind_matrices[bone];
+            for (row, world_row) in world.iter().enumerate() {
+                for column in 0..4 {
+                    let mut sum = 0.0_f64;
+                    for k in 0..4 {
+                        sum += f64::from(world_row[k]) * f64::from(inverse[column * 4 + k]);
+                    }
+                    let expected = if row == column { 1.0 } else { 0.0 };
+                    assert!(
+                        (sum - expected).abs() < 1.0e-4,
+                        "bone {} identity error {sum} at {row},{column}",
+                        skeleton.names[bone]
+                    );
+                }
+            }
+        }
     }
 
     #[test]
