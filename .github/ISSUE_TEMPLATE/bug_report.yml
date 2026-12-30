@@ -1,0 +1,48 @@
+name: Bug report
+description: Report a reproducible problem with nd-extractor.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please do not attach or redistribute copyrighted game archives or proprietary game assets.
+  - type: input
+    id: version
+    attributes:
+      label: nd-extractor version or commit
+      placeholder: "0.1.0 / commit hash"
+    validations:
+      required: true
+  - type: input
+    id: game
+    attributes:
+      label: Game and platform
+    validations:
+      required: false
+  - type: textarea
+    id: command
+    attributes:
+      label: Command used
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs and additional context
+      render: text
+    validations:
+      required: false

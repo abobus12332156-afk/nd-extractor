@@ -1,0 +1,52 @@
+name: Compatibility report
+description: Report whether an asset or format variant works with nd-extractor.
+title: "[Compatibility]: "
+labels: ["compatibility"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not upload PAK/PSARC files, extracted game assets, or other copyrighted game data.
+  - type: input
+    id: game
+    attributes:
+      label: Game
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Platform or game version
+    validations:
+      required: false
+  - type: input
+    id: asset
+    attributes:
+      label: Asset type
+      placeholder: "Mesh / skeleton / texture dictionary / other"
+    validations:
+      required: true
+  - type: input
+    id: command
+    attributes:
+      label: Command used
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: Result
+      options:
+        - Works as expected
+        - Partially works
+        - Fails to inspect
+        - Fails to extract or export
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Details
+      description: Include relevant output, errors, and observations. Do not attach game files.
+    validations:
+      required: true
