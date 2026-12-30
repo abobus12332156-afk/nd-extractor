@@ -65,13 +65,89 @@ The executable will be available in:
 target/release/
 ```
 
-## Usage
+## Command Reference
 
-<!-- TODO: Replace with the actual CLI syntax -->
+All available commands can be accessed using `--help`.
+
+### Archive inspection
+
+Inspect PSARC archives and PAK files.
 
 ```bash
-nd-extractor <input>
+nd-extractor inspect <archive.psarc> [--limit N] [--metadata-stats]
+nd-extractor inspect-pak <file.pak>
 ```
+
+### PAK extraction
+
+Extract PAK contents into a directory.
+
+```bash
+nd-extractor extract-pak <file.pak> --output <directory>
+```
+
+### Mesh inspection and export
+
+Inspect mesh structures and export geometry.
+
+```bash
+nd-extractor inspect-mesh <file.pak> [--all] [--output <report.txt>]
+nd-extractor export-mesh <file.pak> [--all] --output <mesh.obj>
+```
+
+### GLB export
+
+Export one or more PAK files or directories into GLB.
+
+```bash
+nd-extractor export-glb <file.pak|directory>... \
+    --output <mesh.glb> \
+    [--merge] \
+    [--skeleton <skel.pak>] \
+    [--dictionary <dict.pak>]
+```
+
+**Automatic skeleton detection:**
+
+`export-glb` automatically searches for `<part>-skel.pak` alongside each input PAK. If no matching skeleton is found, it falls back to `ellie-skel.pak`.
+
+The `--skeleton` option overrides automatic detection.
+
+### Texture inspection
+
+Inspect texture data, texture graphs, dictionary records, and texture variants.
+
+```bash
+nd-extractor inspect-textures <file.pak> [--all] [--dictionary <dict.pak>]
+nd-extractor inspect-texture-graphs <file.pak>
+nd-extractor inspect-dictionary-records <file.pak>
+nd-extractor compare-texture-variants <file.pak> [file.pak ...]
+```
+
+### Texture extraction
+
+Extract textures from PAK files, optionally using an external texture dictionary.
+
+```bash
+nd-extractor extract-textures <file.pak> \
+    --output <directory> \
+    [--dictionary <dict.pak>]
+```
+
+### Texture analysis
+
+Analyze texture payloads and pitch layouts.
+
+```bash
+nd-extractor analyze-texture-payloads <file.pak> \
+    [--format FORMAT] \
+    [--limit N]
+
+nd-extractor analyze-texture-pitches <file.pak>
+```
+
+Both analysis commands output CSV data to standard output.
+
 
 One command handles the extraction and GLB export pipeline.
 
