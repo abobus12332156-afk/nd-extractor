@@ -1,50 +1,92 @@
 # nd-extractor
 
-**A dedicated Naughty Dog asset extraction tool written in Rust.**
-
-Extract geometry, skeletal rigs, vertex weights, and textures from Naughty Dog game assets — and export everything into a single `.glb` file.
-
-No manual asset assembly. No juggling multiple tools. One command.
+<p align="center">
+  <strong>A dedicated Naughty Dog asset extraction toolkit written in Rust.</strong>
+  <br>
+  Inspect, analyze, extract, and export game assets — from raw archives to fully assembled 3D models.
+</p>
 
 ---
 
+## Overview
+
+`nd-extractor` is a command-line toolkit designed for working with proprietary asset formats used in Naughty Dog games.
+
+The project provides an integrated workflow for inspecting game archives, analyzing internal asset structures, extracting resources, and exporting usable 3D assets.
+
+Its primary goal is to eliminate the need for multiple disconnected tools and manual asset reconstruction.
+
+From raw PAK archives to a fully textured, rigged GLB model, the entire process can be handled through a single command.
+
 ## Features
 
-- **Geometry extraction** — extract 3D meshes and their geometry data.
-- **Skeletal rig extraction** — reconstruct skeletal hierarchies.
-- **Vertex weights** — extract skinning weights and associate vertices with bones.
-- **Texture extraction** — extract textures from texture dictionaries.
-- **GLB export** — combine extracted geometry, skeletal data, weights, and textures into a single GLB asset.
-- **Single-command workflow** — process assets through one integrated pipeline.
+### 3D Geometry
+- Extract mesh geometry from PAK archives.
+- Inspect mesh structures and submeshes.
+- Export geometry into Wavefront OBJ.
+- Support exporting multiple mesh entries.
 
-## Why nd-extractor?
+### Skeletal Structures
+- Extract skeletal hierarchies.
+- Reconstruct skeletal rigs.
+- Extract vertex skinning weights and bone influences.
+- Associate geometry with its corresponding skeletal structure.
 
-Existing tools and community plugins can provide partial access to Naughty Dog assets, but extracting a complete usable model can require additional steps and manual work.
+### Textures
+- Inspect texture resources and their internal structures.
+- Extract textures from texture dictionaries.
+- Inspect texture graphs and dictionary records.
+- Compare texture variants.
+- Analyze texture payloads and pitch layouts.
 
-`nd-extractor` brings the extraction process together into one dedicated tool.
+### GLB Export
+- Export complete 3D assets into GLB.
+- Combine multiple PAK inputs into a single model using `--merge`.
+- Include geometry, skeletal structures, skinning weights, and textures.
+- Automatically detect associated skeleton archives.
+- Support external texture dictionaries.
 
-| Capability | nd-extractor |
+### Archive Analysis
+- Inspect PSARC archives.
+- Inspect PAK archive structures.
+- Extract PAK contents.
+- Analyze archive metadata and resource statistics.
+
+---
+
+## How It Works
+
+`nd-extractor` combines several stages of asset processing into one application.
+
+| Stage | Function |
 |---|---|
-| Geometry extraction | Yes |
-| Skeletal rigs | Yes |
-| Vertex weights | Yes |
-| Texture dictionaries | Yes |
-| Combined GLB export | Yes |
-| Integrated workflow | Yes |
+| Inspection | Examine archive and asset structures |
+| Analysis | Investigate mesh and texture data |
+| Extraction | Retrieve resources from PAK archives |
+| Reconstruction | Reconstruct geometry and skeletal data |
+| Export | Convert assets into standard 3D formats |
 
-## Output
+### GLB Export Pipeline
 
-The goal is simple: turn game assets into portable 3D files that can be opened in tools such as Blender.
+The GLB exporter brings the extracted components together into a single portable asset.
 
-The resulting GLB contains the extracted model data, including its geometry, skeletal structure, skinning information, and textures.
+- Geometry and submeshes
+- Skeletal hierarchy
+- Vertex skinning weights
+- Texture resources
+
+Instead of manually combining separately extracted components, `nd-extractor` handles the process automatically.
+
+---
 
 ## Installation
 
-### Build from source
+### Requirements
 
-**Requirements:**
 - Rust toolchain
 - Cargo
+
+### Building from source
 
 Clone the repository:
 
@@ -53,49 +95,63 @@ git clone https://github.com/abobus12332156-afk/nd-extractor.git
 cd nd-extractor
 ```
 
-Build the project:
+Build the release executable:
 
 ```bash
 cargo build --release
 ```
 
-The executable will be available in:
+The compiled executable will be located at:
 
 ```text
-target/release/
+target/release/nd-extractor
 ```
+
+To display available commands and options:
+
+```bash
+./target/release/nd-extractor --help
+```
+
+---
 
 ## Command Reference
 
-All available commands can be accessed using `--help`.
-
-### Archive inspection
+### Archive Inspection
 
 Inspect PSARC archives and PAK files.
 
 ```bash
 nd-extractor inspect <archive.psarc> [--limit N] [--metadata-stats]
+
 nd-extractor inspect-pak <file.pak>
 ```
 
-### PAK extraction
+### PAK Extraction
 
-Extract PAK contents into a directory.
+Extract the contents of a PAK archive into a directory.
 
 ```bash
 nd-extractor extract-pak <file.pak> --output <directory>
 ```
 
-### Mesh inspection and export
+### Mesh Inspection
 
-Inspect mesh structures and export geometry.
+Inspect mesh structures and generate reports.
 
 ```bash
 nd-extractor inspect-mesh <file.pak> [--all] [--output <report.txt>]
+```
+
+### Mesh Export
+
+Export mesh geometry into Wavefront OBJ.
+
+```bash
 nd-extractor export-mesh <file.pak> [--all] --output <mesh.obj>
 ```
 
-### GLB export
+### GLB Export
 
 Export one or more PAK files or directories into GLB.
 
@@ -107,26 +163,40 @@ nd-extractor export-glb <file.pak|directory>... \
     [--dictionary <dict.pak>]
 ```
 
-**Automatic skeleton detection:**
+**Options:**
 
-`export-glb` automatically searches for `<part>-skel.pak` alongside each input PAK. If no matching skeleton is found, it falls back to `ellie-skel.pak`.
+| Option | Description |
+|---|---|
+| `--output` | Output GLB file |
+| `--merge` | Merge input assets into a single output |
+| `--skeleton` | Explicitly specify a skeleton archive |
+| `--dictionary` | Specify an external texture dictionary |
 
-The `--skeleton` option overrides automatic detection.
+**Automatic skeleton detection**
 
-### Texture inspection
+The GLB exporter automatically searches for a corresponding `<part>-skel.pak` alongside each input PAK.
 
-Inspect texture data, texture graphs, dictionary records, and texture variants.
+If no matching skeleton is found, it falls back to `ellie-skel.pak`.
+
+The `--skeleton` option overrides automatic skeleton detection.
+
+### Texture Inspection
+
+Inspect texture resources and their internal structures.
 
 ```bash
 nd-extractor inspect-textures <file.pak> [--all] [--dictionary <dict.pak>]
+
 nd-extractor inspect-texture-graphs <file.pak>
+
 nd-extractor inspect-dictionary-records <file.pak>
+
 nd-extractor compare-texture-variants <file.pak> [file.pak ...]
 ```
 
-### Texture extraction
+### Texture Extraction
 
-Extract textures from PAK files, optionally using an external texture dictionary.
+Extract textures into a specified directory.
 
 ```bash
 nd-extractor extract-textures <file.pak> \
@@ -134,7 +204,7 @@ nd-extractor extract-textures <file.pak> \
     [--dictionary <dict.pak>]
 ```
 
-### Texture analysis
+### Texture Analysis
 
 Analyze texture payloads and pitch layouts.
 
@@ -148,33 +218,55 @@ nd-extractor analyze-texture-pitches <file.pak>
 
 Both analysis commands output CSV data to standard output.
 
+---
 
-One command handles the extraction and GLB export pipeline.
+## Output Formats
 
-## Project status
-
-The core extraction pipeline is functional:
-
-- [x] Geometry extraction
-- [x] Skeletal rig extraction
-- [x] Vertex weight extraction
-- [x] Texture dictionary extraction
-- [x] Combined GLB export
-
-Support is currently focused on Naughty Dog asset formats.
-
-## Contributing
-
-Bug reports, compatibility reports, and technical contributions are welcome.
-
-If you encounter an asset that cannot be processed correctly, consider opening an issue with details about the affected game and asset.
-
-## Disclaimer
-
-This project is an independent community-developed tool and is not affiliated with or endorsed by Naughty Dog or Sony Interactive Entertainment.
-
-This project does not distribute proprietary game assets.
+| Format | Purpose |
+|---|---|
+| GLB | Combined 3D assets with skeletal and texture data |
+| OBJ | Exported mesh geometry |
+| CSV | Texture analysis results |
+| TXT | Mesh inspection reports |
 
 ---
 
-**Built with Rust. Made for Naughty Dog asset extraction.**
+## Project Scope
+
+`nd-extractor` is specifically developed for Naughty Dog's proprietary asset formats.
+
+It is not intended to be a universal game asset extractor. Development is focused on understanding, analyzing, and correctly reconstructing resources within Naughty Dog's asset ecosystem.
+
+Support for individual games and asset variants depends on the formats and structures implemented and tested.
+
+---
+
+## Development
+
+The project is written entirely in Rust.
+
+Development priorities include:
+
+- Accurate asset reconstruction.
+- Reliable extraction of geometry and skeletal data.
+- Texture dictionary handling.
+- Automated asset processing.
+- Expanding compatibility with Naughty Dog asset formats.
+
+---
+
+## Disclaimer
+
+`nd-extractor` is an independent community-developed project.
+
+It is not affiliated with, endorsed by, or associated with Naughty Dog or Sony Interactive Entertainment.
+
+This project does not distribute proprietary game files or copyrighted game assets. Users are responsible for ensuring that their use of extracted assets complies with applicable laws and the rights of their respective owners.
+
+---
+
+<p align="center">
+  <strong>Built with Rust. Made for Naughty Dog asset extraction.</strong>
+  <br>
+  <a href="https://github.com/abobus12332156-afk/nd-extractor">GitHub Repository</a>
+</p>
